@@ -9,6 +9,7 @@ This repo collects launch configs, benchmark tooling, and raw results from my tw
 | Recipe | Model | Engine | Vision | Single-stream code | Single-stream prose | Notes |
 |---|---|---|---|---|---|---|
 | [qwen4-35b-a3b-fp8-tensorfold-mtp-warm](recipes/qwen4-35b-a3b-fp8-tensorfold-mtp-warm/) | Qwen4-35B-A3B-FP8 | TensorFold + MTP | Yes | 90 to 96 tok/s | 89 to 93 tok/s | 512K context, 16 streams, best vision-safe config so far |
+| [qwen4-35b-a3b-nvfp4-fast-tensorfold](recipes/qwen4-35b-a3b-nvfp4-fast-tensorfold/) | Qwen4-35B-A3B-NVFP4 | TensorFold + DFlash2 | No | 106.5 tok/s (125.1 greedy) | 91.5 tok/s | Text-only, 262K context, 6 streams; faster but no vision |
 
 ## What is here
 
