@@ -16,6 +16,8 @@ This repo collects launch configs, benchmark tooling, and raw results from my tw
 - `bench/bench.py`: stdlib streaming benchmark for OpenAI-compatible endpoints. Records TTFT, client tok/s, engine tok/s, draft acceptance, and speculative stats.
 - `bench/experiment.py`: restarts the Spark container from a saved `docker inspect` snapshot with environment overrides. Used for safe A/B sweeps and rollback.
 - `recipes/`: per-recipe launch notes, env flags, results, and caveats.
+- [PROFILE.md](PROFILE.md): `nsys` decode profile for the vision FP8 recipe.
+- [KERNELFORGE.md](KERNELFORGE.md): KernelForge plan and status. Kernel patch not yet verified.
 
 ## What I measured on Spark 1
 
