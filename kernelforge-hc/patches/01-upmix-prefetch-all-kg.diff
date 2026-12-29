@@ -1,0 +1,71 @@
+--- src/flashnext_hcn.cuh	2026-12-29 15:29:53
++++ work/flashnext_hcn.cuh	2026-12-29 15:33:04
+@@ -1219,6 +1219,9 @@
+ 
+     grid_launch();
+     uint2 bf_cur[FP8G ? 1 : NT][FP8G ? 1 : 4], bf_nxt[FP8G ? 1 : NT][FP8G ? 1 : 4];
++    uint4 fp_all[FP8G ? NT : 1][FP8G ? KG : 1];
++    float2 fs_all[FP8G ? NT : 1][FP8G ? KG : 1];
++    // kept for the unreachable FP8G branch of the non-FP8G path below; DCE removes them in the FP8G path
+     uint4 fp_cur[FP8G ? NT : 1], fp_nxt[FP8G ? NT : 1];
+     float2 fs_cur[FP8G ? NT : 1], fs_nxt[FP8G ? NT : 1];
+     const uint2* bf_wp[NT];
+@@ -1240,8 +1243,11 @@
+             const int n8 = (sw * D + d0 + j * 8) >> 3;
+             fp_wp[j] = W + static_cast<size_t>(n8 >> 3) * KG * 256 + (n8 & 7) * 32 + lane;
+             fp_sp[j] = WS + static_cast<size_t>(n8 >> 3) * KG * 32 + (n8 & 7) * 4 + t4;
+-            fp_cur[j] = __ldg(fp_wp[j]);
+-            fs_cur[j] = __ldg(fp_sp[j]);
++#pragma unroll
++            for (int g = 0; g < KG; ++g) {
++                fp_all[j][g] = __ldg(fp_wp[j] + g * 256);
++                fs_all[j][g] = __ldg(fp_sp[j] + g * 32);
++            }
+         }
+     }
+ 
+@@ -1290,14 +1296,7 @@
+         __syncthreads();
+ #pragma unroll
+         for (int g = 0; g < KG; ++g) {
+-            if (g + 1 < KG) {
+ #pragma unroll
+-                for (int j = 0; j < NT; ++j) {
+-                    fp_nxt[j] = __ldg(fp_wp[j] + (g + 1) * 256);
+-                    fs_nxt[j] = __ldg(fp_sp[j] + (g + 1) * 32);
+-                }
+-            }
+-#pragma unroll
+             for (int i = 0; i < MT; ++i) {
+                 uint32_t qa0[4], qa1[4];
+                 const int r = i * 16 + (lane & 7) + ((lane >> 3) & 1) * 8;
+@@ -1308,21 +1307,16 @@
+ #pragma unroll
+                 for (int j = 0; j < NT; ++j) {
+                     float d[4];
+-                    mma_fp8_z_(d, qa0, fp_cur[j].x, fp_cur[j].y);
+-                    mma_fp8_a_(d, qa1, fp_cur[j].z, fp_cur[j].w);
+-                    acc[i][j][0] = __fmaf_rn(d[0], fs_cur[j].x * xa, acc[i][j][0]);
+-                    acc[i][j][1] = __fmaf_rn(d[1], fs_cur[j].y * xa, acc[i][j][1]);
+-                    acc[i][j][2] = __fmaf_rn(d[2], fs_cur[j].x * xb, acc[i][j][2]);
+-                    acc[i][j][3] = __fmaf_rn(d[3], fs_cur[j].y * xb, acc[i][j][3]);
++                    const uint4 fw = fp_all[j][g];
++                    const float2 fsc = fs_all[j][g];
++                    mma_fp8_z_(d, qa0, fw.x, fw.y);
++                    mma_fp8_a_(d, qa1, fw.z, fw.w);
++                    acc[i][j][0] = __fmaf_rn(d[0], fsc.x * xa, acc[i][j][0]);
++                    acc[i][j][1] = __fmaf_rn(d[1], fsc.y * xa, acc[i][j][1]);
++                    acc[i][j][2] = __fmaf_rn(d[2], fsc.x * xb, acc[i][j][2]);
++                    acc[i][j][3] = __fmaf_rn(d[3], fsc.y * xb, acc[i][j][3]);
+                 }
+             }
+-            if (g + 1 < KG) {
+-#pragma unroll
+-                for (int j = 0; j < NT; ++j) {
+-                    fp_cur[j] = fp_nxt[j];
+-                    fs_cur[j] = fs_nxt[j];
+-                }
+-            }
+         }
+ #endif
+     } else {

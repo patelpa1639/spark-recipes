@@ -1,0 +1,29 @@
+--- src/qmmf.zig	2026-12-29 15:30:05
++++ work/qmmf.zig	2026-12-29 15:33:13
+@@ -256,6 +256,8 @@
+     half96_c: [2][2]?Function = @splat(@splat(null)), // [bf16, fp8g][Out]: BM=96 BN=32 STAGES=3 cluster for high-SM M=65..96 (1x W!)
+     half96_s2_c: [2]?Function = @splat(null), // [Out]: FP8G BM=96 BN=32 STAGES=2 (28.9 KiB -> 3 CTAs/SM = 564 CTAs, kills 388/400 Wave-2 spill!)
+     half_below: usize = half_below_default,
++    /// TF_QMMF_HC_ACT_Q_ANY_SM=1: allow BN=16 quarter hc_act tiles at M<=16 below 96 SMs (GB10 128/136-CTA balance test).
++    hc_act_q_any: bool = false,
+     shared_down: [4]Function = undefined,
+     shared_down_fp8g: [4]Function = undefined,
+     hc_act: [2][5]?Function = @splat(@splat(null)), // [bf16, fp8g][16h, 16, 32h, 32, 64]
+@@ -416,6 +418,7 @@
+             try l.many[i].allowDynamicShared(sharedBytes(.fp4, row_tiles[i / 2]));
+         }
+         l.half_below = try halfBelow();
++        l.hc_act_q_any = @import("sys").environment.read(bool, "TF_QMMF_HC_ACT_Q_ANY_SM", false) catch false;
+         try @import("qmmf_half.zig").apply(&l, d);
+         return l;
+     }
+@@ -623,7 +626,8 @@
+         var half32 = bm == 32 and l.prompt != null and l.prompt_sms >= 96 and l.hc_act[mi][2] != null and rows_t * ((w.n + bn - 1) / bn) * p.sk < l.half_below;
+         // High-SM GPUs (TP4 sm_120): use single-pass BN=16/WN=2 quarter tiles across M=1..96 (136 CTAs, 1x weight traversal -> -170 MB FP8G/step!),
+         // and BM=64/BN=32 64h across M=97..255 (288 CTAs, kills 28-SM tail!).
+-        const q_sat_ok = l.prompt != null and l.prompt_sms >= 96 and ((w.n + 15) / 16) * p.sk <= l.prompt_sms;
++        const q_sat_ok = l.prompt != null and ((l.prompt_sms >= 96 and ((w.n + 15) / 16) * p.sk <= l.prompt_sms) or
++            (l.hc_act_q_any and m <= 16 and w.n >= 64));
+         var use_q: ?usize = null; // 0=16q, 1=32q, 2=64q, 3=96q
+         var use_64h = false;
+         if (q_sat_ok) {

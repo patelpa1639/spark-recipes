@@ -1,0 +1,20 @@
+--- src/flashnext_hc.cu	2026-12-29 15:29:53
++++ work/flashnext_hc.cu	2026-12-29 15:33:16
+@@ -274,6 +274,9 @@
+     // Prefetch SCALE (static weights) before grid_wait() so PDL overlaps prior kernel tail!
+     const float4 sc0 = *reinterpret_cast<const float4*>(SCALE + col);
+     const float4 sc1 = *reinterpret_cast<const float4*>(SCALE + col + 4);
++    // Release the dependent readout early: its WFIRST prologue can prefetch weights during the predecessor's wait,
++    // while its own grid_wait still holds its input loads until this kernel completes.
++    qmm_frag::grid_launch();
+     qmm_frag::grid_wait();
+     float br[8] = {};
+     if constexpr (MODE == 4) {
+@@ -350,7 +353,6 @@
+         rinv_s = tf_common::rms_scale(all, D, eps);
+     }
+     __syncthreads();
+-    qmm_frag::grid_launch();
+     const float rv = rinv_s;
+     const float sc[8] = {sc0.x, sc0.y, sc0.z, sc0.w, sc1.x, sc1.y, sc1.z, sc1.w};
+     uint4 n4;

@@ -1,0 +1,81 @@
+--- src/route_rows.cu	2026-12-29 15:29:55
++++ work/route_rows.cu	2026-12-29 15:33:08
+@@ -72,6 +72,14 @@
+                                                                     const __nv_bfloat16* __restrict__ W, float* __restrict__ OUT,
+                                                                     int M, int D, int E, int SK) {
+     tf_router_mma::logits<2, 2, 128, 1, false, false, true>(X, x_ld, W, OUT, M, D, E, SK);
++}
++
++// Same arithmetic with 5 stages: 4 K-slice weight stages (the whole SK=4 slice on GB10) are issued before
++// griddepcontrol.wait, hiding the router's weight reads behind the preceding upmix tail.
++extern "C" __global__ void __launch_bounds__(64) tf_route_logits_sk_s5(const __nv_bfloat16* __restrict__ X, int x_ld,
++                                                                       const __nv_bfloat16* __restrict__ W, float* __restrict__ OUT,
++                                                                       int M, int D, int E, int SK) {
++    tf_router_mma::logits<2, 5, 128, 1, false, false, true>(X, x_ld, W, OUT, M, D, E, SK);
+ }
+ 
+ // Cluster Split-K CONC_4/CONC_8 router: 64 rows x 16 experts x SK CTAs (23 KiB SMEM -> 4 CTAs/SM, 1x-2x W reads vs 3x-5x!).
+--- src/route_rows.zig	2026-12-29 15:30:06
++++ work/route_rows.zig	2026-12-29 15:33:10
+@@ -21,6 +21,8 @@
+ pub const wide_shared: u32 = 2 * 128 * (64 + 8) * 2;
+ /// tf_route_logits_sk's: 16 inputs and 16 experts, two stages of 128 (s_part reuses smem_raw[0..]).
+ pub const sk_shared: u32 = 2 * 32 * (128 + 8) * 2;
++/// tf_route_logits_sk_s5's: five stages (43,520 B); SK=4's four 128-K weight stages fit before grid_wait.
++pub const sk_s5_shared: u32 = 5 * 32 * (128 + 8) * 2;
+ /// tf_route_logits_sk64's: 64 inputs and 16 experts, two stages of 64 (23,040 B -> 4 CTAs/SM, s_part=4,096 B reuses smem_raw[0..]).
+ pub const sk64_shared: u32 = 2 * 80 * (64 + 8) * 2;
+ 
+@@ -30,6 +32,7 @@
+     few_fn: Function,
+     wide_fn: Function,
+     sk_fn: ?Function = null,
++    sk_s5_fn: ?Function = null,
+     sk64_fn: ?Function = null,
+     topk_fn: Function,
+     topk_256_fn: ?Function = null,
+@@ -37,6 +40,7 @@
+     topk_plan_ep_clear_fn: ?Function = null,
+     pdl: bool = false,
+     clusters: bool = false,
++    sk_s5: bool = false,
+     sms: usize = 0,
+ 
+     pub fn load(d: *const Driver) !RouteRows {
+@@ -53,6 +57,7 @@
+             .few_fn = try mod.function("tf_route_logits_few"),
+             .wide_fn = try mod.function("tf_route_logits_wide"),
+             .sk_fn = mod.function("tf_route_logits_sk") catch null,
++            .sk_s5_fn = mod.function("tf_route_logits_sk_s5") catch null,
+             .sk64_fn = mod.function("tf_route_logits_sk64") catch null,
+             .topk_fn = try mod.function("tf_route_topk"),
+             .topk_256_fn = mod.function("tf_route_topk_256") catch null,
+@@ -60,11 +65,13 @@
+             .topk_plan_ep_clear_fn = mod.function("tf_route_topk_plan_ep_clear") catch null,
+             .pdl = (cap / 10) >= 12,
+             .clusters = cap >= 90,
++            .sk_s5 = @import("sys").environment.read(bool, "TF_ROUTE_SK_S5", false) catch false,
+             .sms = @intCast(@max(sms, 0)),
+         };
+         try r.few_fn.allowDynamicShared(few_shared);
+         try r.wide_fn.allowDynamicShared(wide_shared);
+         if (r.sk_fn) |f| try f.allowDynamicShared(sk_shared);
++        if (r.sk_s5_fn) |f| try f.allowDynamicShared(sk_s5_shared);
+         if (r.sk64_fn) |f| try f.allowDynamicShared(sk64_shared);
+         return r;
+     }
+@@ -110,11 +117,12 @@
+         if (g.clusters and rows <= sk_max and g.sk_fn != null) {
+             const sk: usize = if (rows <= 16) (if (g.sms >= 96) 8 else 4) else if (rows <= 48) 4 else 2;
+             if (d % (16 * sk) == 0) {
++                const s5 = g.sk_s5 and g.sk_s5_fn != null and rows <= 16 and d % 128 == 0;
+                 a.add(@as(i32, @intCast(sk)));
+-                try launch_.launch(g.sk_fn.?, .{
++                try launch_.launch(if (s5) g.sk_s5_fn.? else g.sk_fn.?, .{
+                     .grid = .{ .x = @intCast((rows + 15) / 16), .y = @intCast((e + 15) / 16), .z = @intCast(sk) },
+                     .block = .{ .x = 64 },
+-                    .shared = sk_shared,
++                    .shared = if (s5) sk_s5_shared else sk_shared,
+                     .cluster = .{ .x = 1, .y = 1, .z = @intCast(sk) },
+                     .pdl = use_pdl,
+                 }, s, &a);
