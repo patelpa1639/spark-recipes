@@ -2,7 +2,7 @@
 
 Status: profiling, plan, and first draft build attempt. No TensorFold kernel patch has been verified yet. Do not label the vision recipe "KernelForge optimized" until a patch passes exactness and server A/B checks.
 
-First attempt: patched `qmmf.zig` with the GB10 quarter-tile dispatch (`TF_QMMF_HC_ACT_Q_ANY_SM=1`), built a private `tensorfold-native` with Zig 0.17.0 + CUDA 13, then ran it in the container. The binary failed during startup/load and never served a request. It was rolled back immediately. The live service is back on the tuned FP8 container. Next step is to inspect the crash and fix the build/patch before retrying.
+First attempt: patched `qmmf.zig` with the GB10 quarter-tile dispatch (`TF_QMMF_HC_ACT_Q_ANY_SM=1`). The first build panicked at startup because the new env var was not registered in `environment.zig`; after registering it, the patched binary served requests. Result: 89.4 tok/s code and 85.4 tok/s prose at T=0.7, slower than the baseline 90 to 96 / 89 to 93. The patch was rejected and rolled back. Live service is back on the tuned FP8 container.
 
 ## Why this is not a one-evening patch
 
